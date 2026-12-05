@@ -2,7 +2,7 @@
 
 import { memo, useCallback, useMemo, useState } from "react";
 import moment from "moment";
-import { Filter, Pencil, Trash2, X } from "lucide-react";
+import { Pencil, Trash2 } from "lucide-react";
 import {
   Sheet,
   SheetContent,
@@ -18,13 +18,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -45,9 +38,18 @@ import {
   type Receive,
 } from "@/lib/store";
 import { AddReceiveDialog } from "@/components/add-receive-dialog";
+import { ReceiveFilters } from "@/components/receive-filters";
+import {
+  EMPTY_RECEIVE_FILTERS,
+  applyReceiveFilters,
+  countActiveReceiveFilters,
+  getReceiveFilterOptions,
+  type ReceiveFilterState,
+} from "@/lib/receive-filters";
 
 interface ReceiveSheetProps {
-  kapaan: Kapaan | null;
+  /** One kapaan = single view; several = combined view across all of them. */
+  kapaans: Kapaan[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
@@ -65,7 +67,7 @@ const shapeColors: Record<string, string> = {
   Heart: "bg-pink-50 text-pink-700 border-pink-200",
 };
 
-function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
+function ReceiveSheetInner({ kapaans, open, onOpenChange }: ReceiveSheetProps) {
   const allReceives = useDiamondStore(selectReceives);
   const persons = useDiamondStore(selectPersons);
   const removeReceive = useDiamondStore((s) => s.removeReceive);
@@ -75,11 +77,7 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
   // Delete state
   const [deleteReceive, setDeleteReceive] = useState<Receive | null>(null);
 
-  // Filters
-  const [shapeFilter, setShapeFilter] = useState("all");
-  const [purityFilter, setPurityFilter] = useState("all");
-  const [colorFilter, setColorFilter] = useState("all");
-  const [labFilter, setLabFilter] = useState("all");
+  const [filters, setFilters] = useState<ReceiveFilterState>(EMPTY_RECEIVE_FILTERS);
 
   const handleEditClose = useCallback((open: boolean) => {
     if (!open) setEditReceive(null);
@@ -90,14 +88,11 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
     setDeleteReceive(null);
   }, [deleteReceive, removeReceive]);
 
-  // Reset filters when closing
+  // Reset state when closing
   const handleOpenChange = useCallback(
     (val: boolean) => {
       if (!val) {
-        setShapeFilter("all");
-        setPurityFilter("all");
-        setColorFilter("all");
-        setLabFilter("all");
+        setFilters(EMPTY_RECEIVE_FILTERS);
         setEditReceive(null);
         setDeleteReceive(null);
       }
@@ -106,61 +101,44 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
     [onOpenChange]
   );
 
-  // Receives for this kapaan
-  const kapaanReceives = useMemo(
-    () => (kapaan ? allReceives.filter((r) => r.kapaanId === kapaan.id) : []),
-    [allReceives, kapaan]
+  const isMulti = kapaans.length > 1;
+  const kapaan = kapaans.length === 1 ? kapaans[0] : null;
+
+  const kapaanMap = useMemo(
+    () => new Map(kapaans.map((k) => [k.id, k])),
+    [kapaans]
   );
 
-  // Unique filter options
-  const filterOptions = useMemo(() => {
-    const shapes = new Set<string>();
-    const purities = new Set<string>();
-    const colors = new Set<string>();
-    const labs = new Set<string>();
+  // Receives for these kapaans
+  const kapaanReceives = useMemo(
+    () => allReceives.filter((r) => kapaanMap.has(r.kapaanId)),
+    [allReceives, kapaanMap]
+  );
 
-    for (const r of kapaanReceives) {
-      if (r.shape) shapes.add(r.shape);
-      if (r.purity) purities.add(r.purity);
-      if (r.color) colors.add(r.color);
-      if (r.lab) labs.add(r.lab);
-    }
+  const filterOptions = useMemo(
+    () => getReceiveFilterOptions(kapaanReceives),
+    [kapaanReceives]
+  );
 
-    return {
-      shapes: Array.from(shapes).sort(),
-      purities: Array.from(purities).sort(),
-      colors: Array.from(colors).sort(),
-      labs: Array.from(labs).sort(),
-    };
-  }, [kapaanReceives]);
+  const receives = useMemo(
+    () =>
+      applyReceiveFilters(kapaanReceives, filters, (id) => kapaanMap.get(id)?.kapaanNo),
+    [kapaanReceives, filters, kapaanMap]
+  );
 
-  // Apply filters
-  const receives = useMemo(() => {
-    return kapaanReceives.filter((r) => {
-      if (shapeFilter !== "all" && r.shape !== shapeFilter) return false;
-      if (purityFilter !== "all" && r.purity !== purityFilter) return false;
-      if (colorFilter !== "all" && r.color !== colorFilter) return false;
-      if (labFilter !== "all" && r.lab !== labFilter) return false;
-      return true;
-    });
-  }, [kapaanReceives, shapeFilter, purityFilter, colorFilter, labFilter]);
-
-  const hasFilters =
-    shapeFilter !== "all" ||
-    purityFilter !== "all" ||
-    colorFilter !== "all" ||
-    labFilter !== "all";
-
-  const clearFilters = useCallback(() => {
-    setShapeFilter("all");
-    setPurityFilter("all");
-    setColorFilter("all");
-    setLabFilter("all");
-  }, []);
+  const hasFilters = countActiveReceiveFilters(filters) > 0;
 
   const person = useMemo(
     () => (kapaan ? persons.find((p) => p.id === kapaan.personId) : null),
     [persons, kapaan]
+  );
+
+  const issued = useMemo(
+    () => ({
+      pcs: kapaans.reduce((sum, k) => sum + (k.pcs || 0), 0),
+      weight: kapaans.reduce((sum, k) => sum + (k.weight || 0), 0),
+    }),
+    [kapaans]
   );
 
   const totalPcs = useMemo(
@@ -173,100 +151,46 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
     [receives]
   );
 
-  if (!kapaan) return null;
+  const editKapaan = editReceive ? kapaanMap.get(editReceive.kapaanId) : undefined;
+
+  if (kapaans.length === 0) return null;
 
   return (
     <Sheet open={open} onOpenChange={handleOpenChange}>
-      <SheetContent className="sm:max-w-lg overflow-y-auto">
+      <SheetContent
+        className={`overflow-hidden ${isMulti ? "sm:max-w-2xl" : "sm:max-w-xl"}`}
+      >
         <SheetHeader>
-          <SheetTitle>Kapaan {kapaan.kapaanNo}</SheetTitle>
-          <SheetDescription>
-            Person: {person?.name ?? "Unknown"} &middot; {kapaan.pcs} pcs
-            &middot; {kapaan.weight} ct
-          </SheetDescription>
+          {kapaan ? (
+            <>
+              <SheetTitle>Kapaan {kapaan.kapaanNo}</SheetTitle>
+              <SheetDescription>
+                Person: {person?.name ?? "Unknown"} &middot; {kapaan.pcs} pcs
+                &middot; {kapaan.weight} ct
+              </SheetDescription>
+            </>
+          ) : (
+            <>
+              <SheetTitle>Received &middot; {kapaans.length} kapaans</SheetTitle>
+              <SheetDescription className="line-clamp-2">
+                {kapaans.map((k) => k.kapaanNo).join(", ")} &middot; {issued.pcs} pcs
+                &middot; {issued.weight.toFixed(2)} ct issued
+              </SheetDescription>
+            </>
+          )}
         </SheetHeader>
 
-        <div className="px-4 pb-4 space-y-4">
+        <div className="flex min-h-0 flex-1 flex-col gap-4 px-4 pb-4">
           {/* Filters */}
-          <div className="space-y-2">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground uppercase tracking-wide">
-                <Filter className="size-3" />
-                Filters
-              </div>
-              {hasFilters && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-6 gap-1 text-xs text-muted-foreground px-2"
-                  onClick={clearFilters}
-                >
-                  <X className="size-3" />
-                  Clear
-                </Button>
-              )}
-            </div>
-            <div className="grid grid-cols-4 gap-2">
-              <Select value={shapeFilter} onValueChange={setShapeFilter}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Shape" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Shapes</SelectItem>
-                  {filterOptions.shapes.map((s) => (
-                    <SelectItem key={s} value={s}>
-                      {s}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select value={purityFilter} onValueChange={setPurityFilter}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Purity" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Purities</SelectItem>
-                  {filterOptions.purities.map((p) => (
-                    <SelectItem key={p} value={p}>
-                      {p}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select value={colorFilter} onValueChange={setColorFilter}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Color" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Colors</SelectItem>
-                  {filterOptions.colors.map((c) => (
-                    <SelectItem key={c} value={c}>
-                      {c}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-
-              <Select value={labFilter} onValueChange={setLabFilter}>
-                <SelectTrigger className="h-8 text-xs">
-                  <SelectValue placeholder="Lab" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Labs</SelectItem>
-                  {filterOptions.labs.map((l) => (
-                    <SelectItem key={l} value={l}>
-                      {l}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-          </div>
+          <ReceiveFilters
+            className="shrink-0"
+            options={filterOptions}
+            value={filters}
+            onChange={setFilters}
+          />
 
           {/* Summary */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid shrink-0 grid-cols-2 gap-3">
             <div className="rounded-lg border bg-muted/40 p-3 text-center">
               <p className="text-xs text-muted-foreground">Total Received Pcs</p>
               <p className="text-lg font-semibold">{totalPcs}</p>
@@ -287,9 +211,11 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
                 : "No receive entries yet."}
             </div>
           ) : (
+            <div className="min-h-0 flex-1 overflow-hidden rounded-lg border [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-auto">
             <Table>
-              <TableHeader>
+              <TableHeader className="sticky top-0 z-10 bg-background shadow-[inset_0_-1px_0_var(--border)]">
                 <TableRow>
+                  {isMulti && <TableHead>Kapaan</TableHead>}
                   <TableHead>Date</TableHead>
                   <TableHead>Shape</TableHead>
                   <TableHead className="text-right">Pcs</TableHead>
@@ -303,7 +229,12 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
               <TableBody>
                 {receives.map((r) => (
                   <TableRow key={r.id}>
-                    <TableCell className="text-xs">
+                    {isMulti && (
+                      <TableCell className="text-xs font-semibold">
+                        {kapaanMap.get(r.kapaanId)?.kapaanNo ?? "—"}
+                      </TableCell>
+                    )}
+                    <TableCell className="text-xs whitespace-nowrap">
                       {r.date
                         ? moment(r.date).format("DD MMM YYYY")
                         : "—"}
@@ -382,15 +313,16 @@ function ReceiveSheetInner({ kapaan, open, onOpenChange }: ReceiveSheetProps) {
                 ))}
               </TableBody>
             </Table>
+            </div>
           )}
         </div>
 
         {/* Edit Receive Dialog */}
-        {editReceive && kapaan && (
+        {editReceive && (
           <AddReceiveDialog
             key={editReceive.id}
-            kapaanId={kapaan.id}
-            kapaanNo={kapaan.kapaanNo}
+            kapaanId={editReceive.kapaanId}
+            kapaanNo={editKapaan?.kapaanNo ?? "—"}
             receive={editReceive}
             open={!!editReceive}
             onOpenChange={handleEditClose}

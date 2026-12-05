@@ -49,6 +49,8 @@ interface DiamondActions {
   addReceive: (receive: Omit<Receive, "id"> & { kapaanId: string }) => void;
   updateReceive: (id: string, data: Partial<Omit<Receive, "id">>) => void;
   removeReceive: (id: string) => void;
+  replaceAll: (data: Pick<DiamondState, "kapaans" | "persons" | "receives">) => void;
+  clearAll: () => void;
 }
 
 type DiamondStore = DiamondState & DiamondActions;
@@ -111,6 +113,20 @@ export const useDiamondStore = create<DiamondStore>()(
       removeReceive: (id) =>
         set((state) => {
           state.receives = state.receives.filter((r) => r.id !== id);
+        }),
+
+      replaceAll: (data) =>
+        set((state) => {
+          state.kapaans = data.kapaans;
+          state.persons = data.persons;
+          state.receives = data.receives;
+        }),
+
+      clearAll: () =>
+        set((state) => {
+          state.kapaans = [];
+          state.persons = [];
+          state.receives = [];
         }),
     })),
     {

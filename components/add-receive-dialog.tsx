@@ -29,36 +29,8 @@ import {
 } from "@/components/ui/select";
 import { useDiamondStore, type Receive } from "@/lib/store";
 import { DatePicker } from "@/components/date-picker";
+import { LABS, PURITIES } from "@/lib/receive-filters";
 
-const PURITIES = [
-  "IF",
-  "VVS1",
-  "VVS2",
-  "VS1",
-  "VS2",
-  "SI1",
-  "SI2",
-  "I1",
-  "I2",
-] as const;
-
-const COLORS = [
-  "D",
-  "E",
-  "F",
-  "G",
-  "H",
-  "I",
-  "J",
-  "K",
-  "L",
-  "M",
-  "YELLOW",
-  "BROWN",
-  "DARK BROWN",
-] as const;
-
-const LABS = ["IGI", "GIA"] as const;
 
 interface AddReceiveDialogProps {
   kapaanId: string;
@@ -106,6 +78,7 @@ function AddReceiveDialogInner({
   const handleSubmit = useCallback(
     (e: React.FormEvent) => {
       e.preventDefault();
+      const normalizedColor = color.trim().replace(/\s+/g, " ").toUpperCase();
 
       if (isEdit && receive) {
         updateReceive(receive.id, {
@@ -114,7 +87,7 @@ function AddReceiveDialogInner({
           pcs: pcs ? Number(pcs) : 0,
           weight: weight ? Number(weight) : 0,
           purity,
-          color,
+          color: normalizedColor,
           lab,
         });
       } else {
@@ -125,7 +98,7 @@ function AddReceiveDialogInner({
           pcs: pcs ? Number(pcs) : 0,
           weight: weight ? Number(weight) : 0,
           purity,
-          color,
+          color: normalizedColor,
           lab,
         });
       }
@@ -294,22 +267,21 @@ function AddReceiveDialogInner({
                 </Select>
               </div>
               <div className="space-y-1.5">
-                <Label className="text-xs font-medium text-muted-foreground uppercase tracking-wide">
+                <Label
+                  htmlFor="receiveColor"
+                  className="text-xs font-medium text-muted-foreground uppercase tracking-wide"
+                >
                   <Palette className="inline size-3.5 mr-1 -mt-0.5" />
                   Color
                 </Label>
-                <Select value={color} onValueChange={setColor}>
-                  <SelectTrigger className="h-10 w-full">
-                    <SelectValue placeholder="Grade" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {COLORS.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+<Input
+                  id="receiveColor"
+                  placeholder="e.g. D, FANCY PINK"
+                  value={color}
+                  onChange={(e) => setColor(e.target.value)}
+                  className="h-10 uppercase placeholder:normal-case"
+                  autoComplete="off"
+                />
               </div>
             </div>
           </div>

@@ -8,7 +8,20 @@ import {
   type MouseEvent,
 } from "react";
 import moment from "moment";
-import { Check, Diamond, PackageOpen, Pencil, Plus, Search, Trash2, X } from "lucide-react";
+import {
+  ArrowDown,
+  ArrowUp,
+  ArrowUpDown,
+  Check,
+  Database,
+  Diamond,
+  PackageOpen,
+  Pencil,
+  Plus,
+  Search,
+  Trash2,
+  X,
+} from "lucide-react";
 import {
   Table,
   TableBody,
@@ -53,6 +66,17 @@ import { ReceiveSheet } from "@/components/receive-sheet";
 import { MultiSelectKapaan } from "@/components/multi-select-kapaan";
 import { DatePicker } from "@/components/date-picker";
 import { cn } from "@/lib/utils";
+import { ReceiveFilters } from "@/components/receive-filters";
+import {
+  EMPTY_RECEIVE_FILTERS,
+  applyReceiveFilters,
+  countActiveReceiveFilters,
+  getReceiveFilterOptions,
+  type ReceiveFilterState,
+} from "@/lib/receive-filters";
+import { generateSampleData } from "@/lib/sample-data";
+
+const IS_DEV = process.env.NODE_ENV === "development";
 
 // ── Memoised Row ───────────────────────────────────────────────────────────
 
@@ -188,6 +212,7 @@ const KapaanRow = memo(function KapaanRow({
 // ── Main Table ─────────────────────────────────────────────────────────────
 
 type ViewMode = "kapaan" | "received";
+type DateSort = "asc" | "desc" | null;
 
 const shapeColors: Record<string, string> = {
   Round: "bg-blue-50 text-blue-700 border-blue-200",
@@ -208,6 +233,8 @@ function KapaanTableInner() {
   const receives = useDiamondStore(selectReceives);
   const hydrated = useDiamondStore(selectHydrated);
   const removeKapaan = useDiamondStore((s) => s.removeKapaan);
+  const replaceAll = useDiamondStore((s) => s.replaceAll);
+  const clearAll = useDiamondStore((s) => s.clearAll);
 
   // View mode
   const [viewMode, setViewMode] = useState<ViewMode>("kapaan");
@@ -218,6 +245,7 @@ function KapaanTableInner() {
   const [personFilter, setPersonFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
+  const [dateSort, setDateSort] = useState<DateSort>(null);
 
   // Row selection state (kapaan view)
   const [selectedRowIds, setSelectedRowIds] = useState<Set<string>>(new Set());
@@ -226,10 +254,7 @@ function KapaanTableInner() {
   const [selectedRcvIds, setSelectedRcvIds] = useState<Set<string>>(new Set());
 
   // Receive filter state
-  const [rcvShapeFilter, setRcvShapeFilter] = useState("all");
-  const [rcvPurityFilter, setRcvPurityFilter] = useState("all");
-  const [rcvColorFilter, setRcvColorFilter] = useState("all");
-  const [rcvLabFilter, setRcvLabFilter] = useState("all");
+  const [rcvFilters, setRcvFilters] = useState<ReceiveFilterState>(EMPTY_RECEIVE_FILTERS);
   const [rcvKapaanFilter, setRcvKapaanFilter] = useState("all");
 
   // Dialog state
@@ -237,7 +262,7 @@ function KapaanTableInner() {
   const [receiveTarget, setReceiveTarget] = useState<Kapaan | null>(null);
   const [editTarget, setEditTarget] = useState<Kapaan | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<Kapaan | null>(null);
-  const [sheetKapaan, setSheetKapaan] = useState<Kapaan | null>(null);
+  const [sheetKapaans, setSheetKapaans] = useState<Kapaan[]>([]);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [editReceiveTarget, setEditReceiveTarget] = useState<Receive | null>(null);
 
@@ -303,6 +328,18 @@ function KapaanTableInner() {
     });
   }, [kapaans, kapaanSearch, selectedKapaanNos, personFilter, dateFrom, dateTo]);
 
+  // Sorted view of the filtered kapaans (null = original order)
+  const sortedKapaans = useMemo(() => {
+    if (!dateSort) return filteredKapaans;
+    const dir = dateSort === "asc" ? 1 : -1;
+    // Array.prototype.sort is stable, so same-date rows keep their original order
+    return [...filteredKapaans].sort((a, b) => a.date.localeCompare(b.date) * dir);
+  }, [filteredKapaans, dateSort]);
+
+  const cycleDateSort = useCallback(() => {
+    setDateSort((s) => (s === null ? "asc" : s === "asc" ? "desc" : null));
+  }, []);
+
   // ── Row selection ───────────────────────────────────────────────────────
 
   const handleToggleRow = useCallback((id: string) => {
@@ -350,6 +387,7 @@ function KapaanTableInner() {
       }
     }
     return {
+      selected,
       count: selected.length,
       totalPcs: selected.reduce((sum, k) => sum + k.pcs, 0),
       totalWeight: selected.reduce((sum, k) => sum + k.weight, 0),
@@ -377,59 +415,54 @@ function KapaanTableInner() {
   );
 
   // Unique filter options for receives
-  const rcvFilterOptions = useMemo(() => {
-    const shapes = new Set<string>();
-    const purities = new Set<string>();
-    const colors = new Set<string>();
-    const labs = new Set<string>();
-
-    for (const r of receives) {
-      if (r.shape) shapes.add(r.shape);
-      if (r.purity) purities.add(r.purity);
-      if (r.color) colors.add(r.color);
-      if (r.lab) labs.add(r.lab);
-    }
-
-    return {
-      shapes: Array.from(shapes).sort(),
-      purities: Array.from(purities).sort(),
-      colors: Array.from(colors).sort(),
-      labs: Array.from(labs).sort(),
-    };
-  }, [receives]);
+  const rcvFilterOptions = useMemo(() => getReceiveFilterOptions(receives), [receives]);
 
   // Filtered receives
   const filteredReceives = useMemo(() => {
-    return receives.filter((r) => {
-      if (rcvKapaanFilter !== "all" && r.kapaanId !== rcvKapaanFilter) return false;
-      if (rcvShapeFilter !== "all" && r.shape !== rcvShapeFilter) return false;
-      if (rcvPurityFilter !== "all" && r.purity !== rcvPurityFilter) return false;
-      if (rcvColorFilter !== "all" && r.color !== rcvColorFilter) return false;
-      if (rcvLabFilter !== "all" && r.lab !== rcvLabFilter) return false;
-      return true;
-    });
-  }, [receives, rcvKapaanFilter, rcvShapeFilter, rcvPurityFilter, rcvColorFilter, rcvLabFilter]);
+    const byKapaan =
+      rcvKapaanFilter === "all"
+        ? receives
+        : receives.filter((r) => r.kapaanId === rcvKapaanFilter);
+    return applyReceiveFilters(byKapaan, rcvFilters, (id) => kapaanMap.get(id)?.kapaanNo);
+  }, [receives, rcvKapaanFilter, rcvFilters, kapaanMap]);
 
   const hasRcvFilters =
-    rcvShapeFilter !== "all" ||
-    rcvPurityFilter !== "all" ||
-    rcvColorFilter !== "all" ||
-    rcvLabFilter !== "all" ||
-    rcvKapaanFilter !== "all";
+    countActiveReceiveFilters(rcvFilters) > 0 || rcvKapaanFilter !== "all";
 
   const clearRcvFilters = useCallback(() => {
-    setRcvShapeFilter("all");
-    setRcvPurityFilter("all");
-    setRcvColorFilter("all");
-    setRcvLabFilter("all");
+    setRcvFilters(EMPTY_RECEIVE_FILTERS);
     setRcvKapaanFilter("all");
   }, []);
 
   // Handlers
   const handleRowClick = useCallback((kapaan: Kapaan) => {
-    setSheetKapaan(kapaan);
+    setSheetKapaans([kapaan]);
     setSheetOpen(true);
   }, []);
+
+  const openSelectedReceives = useCallback(() => {
+    if (selectionStats.selected.length === 0) return;
+    setSheetKapaans(selectionStats.selected);
+    setSheetOpen(true);
+  }, [selectionStats.selected]);
+
+  const loadSampleData = useCallback(() => {
+    if (
+      (kapaans.length > 0 || receives.length > 0) &&
+      !window.confirm("Replace all current data with sample data?")
+    )
+      return;
+    replaceAll(generateSampleData());
+    setSelectedRowIds(new Set());
+    setSelectedRcvIds(new Set());
+  }, [kapaans.length, receives.length, replaceAll]);
+
+  const clearAllData = useCallback(() => {
+    if (!window.confirm("Delete ALL kapaans, persons and receives?")) return;
+    clearAll();
+    setSelectedRowIds(new Set());
+    setSelectedRcvIds(new Set());
+  }, [clearAll]);
 
   const handleAddReceive = useCallback((kapaan: Kapaan) => {
     setReceiveTarget(kapaan);
@@ -464,9 +497,9 @@ function KapaanTableInner() {
 
   return (
     <>
-      <div className="rounded-xl border bg-white shadow-sm min-w-0 overflow-hidden">
+      <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden rounded-xl border bg-white shadow-sm">
         {/* Header */}
-        <div className="flex items-center justify-between border-b px-4 py-3">
+        <div className="flex shrink-0 items-center justify-between border-b px-4 py-3">
           <div className="flex items-center gap-4">
             <h1 className="text-lg font-semibold">Kapaan Management</h1>
             {/* View Mode Toggle */}
@@ -495,18 +528,43 @@ function KapaanTableInner() {
               </button>
             </div>
           </div>
-          {viewMode === "kapaan" && (
-            <Button onClick={() => setAddKapaanOpen(true)} className="gap-1.5">
-              <Plus className="size-4" />
-              Add Kapaan
-            </Button>
-          )}
+          <div className="flex items-center gap-2">
+            {IS_DEV && (
+              <>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={loadSampleData}
+                  className="gap-1.5 border-dashed"
+                  title="Dev only"
+                >
+                  <Database className="size-3.5" />
+                  Load sample data
+                </Button>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={clearAllData}
+                  className="text-destructive hover:text-destructive"
+                  title="Dev only"
+                >
+                  Clear all data
+                </Button>
+              </>
+            )}
+            {viewMode === "kapaan" && (
+              <Button onClick={() => setAddKapaanOpen(true)} className="gap-1.5">
+                <Plus className="size-4" />
+                Add Kapaan
+              </Button>
+            )}
+          </div>
         </div>
 
         {viewMode === "kapaan" ? (
           <>
             {/* Kapaan Filters */}
-            <div className="border-b p-4 relative">
+            <div className="relative shrink-0 border-b p-4">
               {hasFilters && (
                 <Button
                   variant="ghost"
@@ -595,7 +653,7 @@ function KapaanTableInner() {
 
             {/* Selection summary bar */}
             {selectionStats.count > 0 && (
-              <div className="flex items-center justify-between border-b bg-blue-50 px-4 py-2">
+              <div className="flex shrink-0 items-center justify-between border-b bg-blue-50 px-4 py-2">
                 <div className="flex items-center gap-4 text-sm">
                   <span className="font-medium text-blue-700">
                     {selectionStats.count} row{selectionStats.count !== 1 ? "s" : ""} selected
@@ -613,9 +671,14 @@ function KapaanTableInner() {
                     Received Pcs: <span className="font-semibold">{selectionStats.receivedPcs}</span>
                   </span>
                   <span className="text-blue-600/70">|</span>
-                  <span className="text-blue-700">
+                  <button
+                    type="button"
+                    onClick={openSelectedReceives}
+                    className="rounded-md px-1.5 py-0.5 -mx-1.5 text-blue-700 underline decoration-dotted underline-offset-4 hover:bg-blue-100 hover:decoration-solid transition-colors"
+                    title="View all received entries for selected kapaans"
+                  >
                     Received Weight: <span className="font-semibold">{selectionStats.receivedWeight.toFixed(2)} ct</span>
-                  </span>
+                  </button>
                 </div>
                 <button
                   type="button"
@@ -654,11 +717,12 @@ function KapaanTableInner() {
               </div>
             ) : (
               /* ── Kapaan Table ── */
+              <div className="min-h-0 flex-1 overflow-hidden [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-auto">
               <Table>
                 <TableCaption className="mb-4">
                   Kapaan inventory &middot; Click a row to view receives
                 </TableCaption>
-                <TableHeader>
+                <TableHeader className="sticky top-0 z-10 bg-white shadow-[inset_0_-1px_0_var(--border)]">
                   <TableRow>
                     {/* Select all checkbox */}
                     <TableHead className="w-10 pr-0">
@@ -683,7 +747,40 @@ function KapaanTableInner() {
                       </div>
                     </TableHead>
                     <TableHead>Kapaan No.</TableHead>
-                    <TableHead>Date</TableHead>
+                    <TableHead
+                      aria-sort={
+                        dateSort === "asc"
+                          ? "ascending"
+                          : dateSort === "desc"
+                            ? "descending"
+                            : "none"
+                      }
+                    >
+                      <button
+                        type="button"
+                        onClick={cycleDateSort}
+                        className={cn(
+                          "-ml-2 inline-flex items-center gap-1 rounded-md px-2 py-1 hover:bg-muted transition-colors",
+                          dateSort && "text-foreground"
+                        )}
+                        title={
+                          dateSort === null
+                            ? "Sort oldest first"
+                            : dateSort === "asc"
+                              ? "Sort newest first"
+                              : "Clear sort"
+                        }
+                      >
+                        Date
+                        {dateSort === "asc" ? (
+                          <ArrowUp className="size-3.5" />
+                        ) : dateSort === "desc" ? (
+                          <ArrowDown className="size-3.5" />
+                        ) : (
+                          <ArrowUpDown className="size-3.5 text-muted-foreground/60" />
+                        )}
+                      </button>
+                    </TableHead>
                     <TableHead className="text-right">Pcs</TableHead>
                     <TableHead className="text-right">Weight (ct)</TableHead>
                     <TableHead>Name</TableHead>
@@ -707,7 +804,7 @@ function KapaanTableInner() {
                       </TableCell>
                     </TableRow>
                   ) : (
-                    filteredKapaans.map((k) => (
+                    sortedKapaans.map((k) => (
                       <KapaanRow
                         key={k.id}
                         kapaan={k}
@@ -724,103 +821,47 @@ function KapaanTableInner() {
                   )}
                 </TableBody>
               </Table>
+              </div>
             )}
           </>
         ) : (
           <>
             {/* Receive Filters */}
-            <div className="grid grid-cols-5 gap-3 border-b p-4 relative">
-              {hasRcvFilters && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="absolute top-1.5 right-2 h-7 gap-1 text-xs text-muted-foreground"
-                  onClick={clearRcvFilters}
-                >
-                  <X className="size-3" />
-                  Clear filters
-                </Button>
-              )}
-              <div>
-                <label className="mb-1.5 block text-sm font-medium">Kapaan</label>
-                <Select value={rcvKapaanFilter} onValueChange={setRcvKapaanFilter}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Kapaans</SelectItem>
-                    {kapaans.map((k) => (
-                      <SelectItem key={k.id} value={k.id}>
-                        {k.kapaanNo}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+            <div className="shrink-0 space-y-3 border-b p-4">
+              <div className="flex items-end justify-between gap-3">
+                <div className="w-56">
+                  <label className="mb-1.5 block text-sm font-medium">Kapaan</label>
+                  <Select value={rcvKapaanFilter} onValueChange={setRcvKapaanFilter}>
+                    <SelectTrigger className="w-full">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="all">All Kapaans</SelectItem>
+                      {kapaans.map((k) => (
+                        <SelectItem key={k.id} value={k.id}>
+                          {k.kapaanNo}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+                {hasRcvFilters && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    className="h-7 gap-1 text-xs text-muted-foreground"
+                    onClick={clearRcvFilters}
+                  >
+                    <X className="size-3" />
+                    Clear all filters
+                  </Button>
+                )}
               </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium">Shape</label>
-                <Select value={rcvShapeFilter} onValueChange={setRcvShapeFilter}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Shapes</SelectItem>
-                    {rcvFilterOptions.shapes.map((s) => (
-                      <SelectItem key={s} value={s}>
-                        {s}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium">Purity</label>
-                <Select value={rcvPurityFilter} onValueChange={setRcvPurityFilter}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Purities</SelectItem>
-                    {rcvFilterOptions.purities.map((p) => (
-                      <SelectItem key={p} value={p}>
-                        {p}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium">Color</label>
-                <Select value={rcvColorFilter} onValueChange={setRcvColorFilter}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Colors</SelectItem>
-                    {rcvFilterOptions.colors.map((c) => (
-                      <SelectItem key={c} value={c}>
-                        {c}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <label className="mb-1.5 block text-sm font-medium">Lab</label>
-                <Select value={rcvLabFilter} onValueChange={setRcvLabFilter}>
-                  <SelectTrigger className="w-full">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Labs</SelectItem>
-                    {rcvFilterOptions.labs.map((l) => (
-                      <SelectItem key={l} value={l}>
-                        {l}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <ReceiveFilters
+                options={rcvFilterOptions}
+                value={rcvFilters}
+                onChange={setRcvFilters}
+              />
             </div>
 
             {/* Receives Content */}
@@ -871,7 +912,7 @@ function KapaanTableInner() {
                 <>
                   {/* Received selection summary bar */}
                   {rcvStats.count > 0 && (
-                    <div className="flex items-center justify-between border-b bg-blue-50 px-4 py-2">
+                    <div className="flex shrink-0 items-center justify-between border-b bg-blue-50 px-4 py-2">
                       <div className="flex items-center gap-4 text-sm">
                         <span className="font-medium text-blue-700">
                           {rcvStats.count} row{rcvStats.count !== 1 ? "s" : ""} selected
@@ -895,11 +936,12 @@ function KapaanTableInner() {
                       </button>
                     </div>
                   )}
+                  <div className="min-h-0 flex-1 overflow-hidden [&_[data-slot=table-container]]:h-full [&_[data-slot=table-container]]:overflow-auto">
                   <Table>
                     <TableCaption className="mb-4">
                       All receive entries &middot; {filteredReceives.length} total
                     </TableCaption>
-                    <TableHeader>
+                    <TableHeader className="sticky top-0 z-10 bg-white shadow-[inset_0_-1px_0_var(--border)]">
                       <TableRow>
                         <TableHead className="w-10 pr-0">
                           <div
@@ -1033,6 +1075,7 @@ function KapaanTableInner() {
                       })}
                     </TableBody>
                   </Table>
+                  </div>
                 </>
               );
             })()}
@@ -1079,7 +1122,7 @@ function KapaanTableInner() {
       })()}
 
       <ReceiveSheet
-        kapaan={sheetKapaan}
+        kapaans={sheetKapaans}
         open={sheetOpen}
         onOpenChange={setSheetOpen}
       />
