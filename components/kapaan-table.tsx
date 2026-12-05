@@ -13,7 +13,6 @@ import {
   ArrowUp,
   ArrowUpDown,
   Check,
-  Database,
   Diamond,
   PackageOpen,
   Pencil,
@@ -65,6 +64,7 @@ import { AddReceiveDialog } from "@/components/add-receive-dialog";
 import { ReceiveSheet } from "@/components/receive-sheet";
 import { MultiSelectKapaan } from "@/components/multi-select-kapaan";
 import { DatePicker } from "@/components/date-picker";
+import { BackupMenu } from "@/components/backup-menu";
 import { cn } from "@/lib/utils";
 import { ReceiveFilters } from "@/components/receive-filters";
 import {
@@ -74,7 +74,6 @@ import {
   getReceiveFilterOptions,
   type ReceiveFilterState,
 } from "@/lib/receive-filters";
-import { generateSampleData } from "@/lib/sample-data";
 
 const IS_DEV = process.env.NODE_ENV === "development";
 
@@ -233,7 +232,6 @@ function KapaanTableInner() {
   const receives = useDiamondStore(selectReceives);
   const hydrated = useDiamondStore(selectHydrated);
   const removeKapaan = useDiamondStore((s) => s.removeKapaan);
-  const replaceAll = useDiamondStore((s) => s.replaceAll);
   const clearAll = useDiamondStore((s) => s.clearAll);
 
   // View mode
@@ -446,17 +444,6 @@ function KapaanTableInner() {
     setSheetOpen(true);
   }, [selectionStats.selected]);
 
-  const loadSampleData = useCallback(() => {
-    if (
-      (kapaans.length > 0 || receives.length > 0) &&
-      !window.confirm("Replace all current data with sample data?")
-    )
-      return;
-    replaceAll(generateSampleData());
-    setSelectedRowIds(new Set());
-    setSelectedRcvIds(new Set());
-  }, [kapaans.length, receives.length, replaceAll]);
-
   const clearAllData = useCallback(() => {
     if (!window.confirm("Delete ALL kapaans, persons and receives?")) return;
     clearAll();
@@ -529,18 +516,9 @@ function KapaanTableInner() {
             </div>
           </div>
           <div className="flex items-center gap-2">
+            <BackupMenu />
             {IS_DEV && (
               <>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  onClick={loadSampleData}
-                  className="gap-1.5 border-dashed"
-                  title="Dev only"
-                >
-                  <Database className="size-3.5" />
-                  Load sample data
-                </Button>
                 <Button
                   variant="ghost"
                   size="sm"
